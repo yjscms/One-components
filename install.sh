@@ -22,6 +22,7 @@ worker7m 默认本机解析，不填写远程计算核心。标准输出只有�
 --registry-user 在安装 Docker 后提示输入私有 GHCR 的令牌。
 --verify-path 和 --verify-body 一起使用，增加真实业务请求验收。
 默认自动配置支持的 BBR；--restart-gateway-for-bbr 允许重启已有共享入口使 BBR 生效。
+默认按内存设置 TCP 缓冲上限、MTU 探测和空闲恢复；--no-network-tuning 仅保留原 BBR 行为。
 library 使用 caddy:2-alpine；必须提供 /v/.../index.m3u8 验收路径，默认回源 80stor-cf.23m3u.top。
 EOF
 }
@@ -58,10 +59,12 @@ else
 fi
 service= port= env_file= verify_path= verify_body= registry_user= upstream= local_image=0
 restart_gateway_bbr=0
+network_tuning=1
 while (( $# )); do
     case $1 in
         --local) local_image=1; shift; continue ;;
         --restart-gateway-for-bbr) restart_gateway_bbr=1; shift; continue ;;
+        --no-network-tuning) network_tuning=0; shift; continue ;;
         --service|--port|--env-file|--verify-path|--verify-body|--registry-user|--upstream)
             (( $# >= 2 )) && [[ -n $2 ]] || die "$1 缺少参数"
             case $1 in
@@ -150,6 +153,7 @@ command -v docker >/dev/null || packages+=(docker.io)
 command -v curl >/dev/null || packages+=(curl ca-certificates)
 command -v flock >/dev/null || packages+=(util-linux)
 command -v sysctl >/dev/null || packages+=(procps)
+command -v modprobe >/dev/null || packages+=(kmod)
 if [[ -r /sys/module/apparmor/parameters/enabled ]] &&
     grep -qx Y /sys/module/apparmor/parameters/enabled &&
     ! command -v apparmor_parser >/dev/null; then
@@ -220,12 +224,19 @@ fi
 # BBR is best-effort: never replace a kernel or silently restart a shared gateway.
 bbr_options=()
 bbr_host=0
-command -v modprobe >/dev/null && modprobe tcp_bbr 2>/dev/null || true
+bbr_module=0
+if command -v modprobe >/dev/null && modprobe tcp_bbr 2>/dev/null; then
+    bbr_module=1
+fi
 if sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null | grep -qw bbr; then
     if sysctl -w net.core.default_qdisc=fq net.ipv4.tcp_congestion_control=bbr >&2; then
         bbr_host=1
         mkdir -p /etc/sysctl.d
         printf '%s\n' 'net.core.default_qdisc = fq' 'net.ipv4.tcp_congestion_control = bbr' > /etc/sysctl.d/99-vps-proxy-bbr.conf
+        if (( bbr_module )); then
+            mkdir -p /etc/modules-load.d
+            printf '%s\n' tcp_bbr > /etc/modules-load.d/vps-proxy-bbr.conf
+        fi
         bbr_options=(--sysctl net.ipv4.tcp_congestion_control=bbr)
         info '[BBR] 宿主机已启用并保存；新业务容器和新 Caddy 显式使用 BBR'
     else
@@ -233,6 +244,65 @@ if sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null | grep -qw bb
     fi
 else
     info '[BBR] 当前内核未提供 BBR，保留原算法；不会更换内核'
+fi
+
+# Keep the kernel's minimum/default buffers and any larger existing ceilings.
+# Only the TCP namespace parameters are passed to Docker, not host-wide net.core limits.
+tuning_options=()
+tuning_keys=()
+tuning_values=()
+persisted_tuning=()
+if (( network_tuning )); then
+    mem_kib=$(awk '$1 == "MemTotal:" {print $2; exit}' /proc/meminfo 2>/dev/null || true)
+    if [[ $mem_kib =~ ^[0-9]+$ ]] && (( mem_kib >= 1048576 )); then
+        buffer_max=33554432
+    elif [[ $mem_kib =~ ^[0-9]+$ ]] && (( mem_kib >= 524288 )); then
+        buffer_max=16777216
+    else
+        buffer_max=8388608
+    fi
+    tune() {
+        local key=$1 mode=$2 namespaced=$3 current value first middle last extra
+        current=$(sysctl -n "$key" 2>/dev/null) || { info "[TCP] 跳过不可用参数 $key"; return 0; }
+        case $mode in
+            ceiling)
+                [[ $current =~ ^[0-9]+$ ]] || return 0
+                value=$(( current > buffer_max ? current : buffer_max ))
+                ;;
+            triple)
+                read -r first middle last extra <<<"$current"
+                [[ $first =~ ^[0-9]+$ && $middle =~ ^[0-9]+$ && $last =~ ^[0-9]+$ && -z $extra ]] || return 0
+                value="$first $middle $(( last > buffer_max ? last : buffer_max ))"
+                ;;
+            *) value=$mode ;;
+        esac
+        if ! sysctl -w "$key=$value" >&2; then
+            info "[TCP] 无法应用 ${key}，继续部署"
+            return 0
+        fi
+        current=$(sysctl -n "$key" 2>/dev/null | awk '{$1=$1;print}') || current=
+        if [[ $current != "$value" ]]; then
+            info "[TCP] $key 未达到设定值，继续部署"
+            return 0
+        fi
+        persisted_tuning+=("$key = $value")
+        if (( namespaced )); then
+            tuning_options+=(--sysctl "$key=$value")
+            tuning_keys+=("$key")
+            tuning_values+=("$value")
+        fi
+    }
+    tune net.core.rmem_max ceiling 0
+    tune net.core.wmem_max ceiling 0
+    tune net.ipv4.tcp_rmem triple 1
+    tune net.ipv4.tcp_wmem triple 1
+    tune net.ipv4.tcp_mtu_probing 1 1
+    tune net.ipv4.tcp_slow_start_after_idle 0 1
+    if (( ${#persisted_tuning[@]} )); then
+        mkdir -p /etc/sysctl.d
+        printf '%s\n' "${persisted_tuning[@]}" > /etc/sysctl.d/99-vps-proxy-network.conf
+        info "[TCP] 已保存支持的宿主机参数；本次 TCP 缓冲目标上限 $buffer_max 字节"
+    fi
 fi
 if (( bbr_host && restart_gateway_bbr )) && docker container inspect "$gateway" >/dev/null 2>&1; then
     saved_cc=$(docker inspect -f '{{index .HostConfig.Sysctls "net.ipv4.tcp_congestion_control"}}' "$gateway")
@@ -324,7 +394,7 @@ if [[ -f $site ]]; then
     read -r _ old_backend <"$work/previous"
 fi
 
-container_options=(--network "$network" ${bbr_options[@]+"${bbr_options[@]}"})
+container_options=(--network "$network" ${bbr_options[@]+"${bbr_options[@]}"} ${tuning_options[@]+"${tuning_options[@]}"})
 [[ -z $env_file ]] || container_options+=(--env-file "$env_file")
 if [[ $service == worker7m ]]; then
     # 此安装入口统一部署独立解析节点，覆盖镜像和 env-file 中的旧远程地址。
@@ -449,7 +519,7 @@ if docker container inspect "$gateway" >/dev/null 2>&1; then
 else
     started=1
     docker run -d --name "$gateway" --label "$owner=gateway" --restart unless-stopped \
-        --network "$network" ${bbr_options[@]+"${bbr_options[@]}"} --publish 80:80 --publish 443:443 "${logging[@]}" \
+        --network "$network" ${bbr_options[@]+"${bbr_options[@]}"} ${tuning_options[@]+"${tuning_options[@]}"} --publish 80:80 --publish 443:443 "${logging[@]}" \
         --mount "type=bind,source=$state/Caddyfile,target=/etc/caddy/Caddyfile,readonly" \
         --mount "type=bind,source=$state/sites,target=/etc/caddy/sites,readonly" \
         --mount type=volume,source=vps-proxy-caddy-data,target=/data \
@@ -522,6 +592,23 @@ if (( bbr_host )); then
     else
         info "[BBR] 注意：现有 Caddy 仍为 ${gateway_cc}，入口 BBR 未生效。可在维护窗口加 --restart-gateway-for-bbr 重跑；将短暂中断本机全部播放入口"
     fi
+fi
+if (( ${#tuning_keys[@]} )); then
+    for target in "$backend" "$gateway"; do
+        mismatch=0
+        for idx in "${!tuning_keys[@]}"; do
+            key=${tuning_keys[$idx]}
+            proc_key=$(printf '%s' "$key" | tr . /)
+            actual=$(docker exec "$target" cat "/proc/sys/$proc_key" 2>/dev/null | awk '{$1=$1;print}') || actual=
+            if [[ $actual != "${tuning_values[$idx]}" ]]; then
+                mismatch=1
+                info "[TCP] $target $key 实际值：${actual:-不可读取}；期望 ${tuning_values[$idx]}"
+            fi
+        done
+        if (( ! mismatch )); then
+            info "[TCP] $target 已核对 TCP 缓冲、MTU 和空闲恢复参数"
+        fi
+    done
 fi
 info 'VPS 侧双入口验收完成。浏览器播放和不同用户网络仍需实测'
 # 通过验收后才清理本站点的旧容器。

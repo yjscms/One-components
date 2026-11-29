@@ -91,3 +91,15 @@ CADDY_BIN=/path/to/caddy python3 -m unittest discover -s test -v
 该参数会短暂中断本机所有播放入口，仅重启受本安装器管理的 Caddy，不重启 Docker 或其他业务容器。若旧容器已显式固定 cubic/reno，停止并要求另行迁移，不擅自覆盖其启动参数。重启后仍非 BBR，恢复本次部署的旧路由并报告失败。
 
 一键脚本支持不代表直连一定达到端口标称速率；新 VPS 仍需同一网络下实测起播、拖动和持续传输。
+
+## TCP 传输调优
+
+三个部署模式共用以下默认设置：
+
+- 内核支持 BBR 且 `modprobe tcp_bbr` 成功时写入独立的 modules-load 配置，重启后加载模块。
+- TCP 和核心 socket 缓冲上限按 `MemTotal` 选择（至少 1 GiB 使用 32 MiB，至少 512 MiB 使用 16 MiB，其余使用 8 MiB）。保留内核已有的最小值、初始值和更大的上限。上限不等于每条连接预分配的内存。
+- 设置 `tcp_mtu_probing=1` 和 `tcp_slow_start_after_idle=0`，并将支持的宿主机值持久化到 `/etc/sysctl.d/99-vps-proxy-network.conf`。后者可能使空闲后的发送产生更大突发，应结合实际链路评估。
+- 新业务容器和新 Caddy 显式接收支持的 TCP 命名空间参数；安装结束读取两者实际值。已有 Caddy 的配置可能仍是旧值，默认只报告差异。
+- 不修改现有物理网卡的队列、不额外申请监听端口、不改写用户其他 sysctl 文件。若内核不支持某个宿主机参数或拒绝写入，跳过并报告。宿主机调优独立于业务路由回滚；`--no-network-tuning` 跳过新增 TCP 参数，保留原有 BBR 行为，但不会撤销先前保存的设置。
+
+这些入口由 Caddy 和 Go 服务进行 HTTP 转发，下载站的 Nginx `sendfile` 用于直接读取本地文件，不能直接移植到这些反代。保持既有 Range/206 透传、连接复用与限量日志。测速应对照同一线路的单流和多流、连接重传与应用实际吞吐。
