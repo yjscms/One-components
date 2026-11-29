@@ -6,8 +6,21 @@ import sys,os,json,pathlib
 p=pathlib.Path(os.environ['FIXTURE']);name=pathlib.Path(sys.argv[0]).name;a=sys.argv[1:]
 def out(x):print(x);sys.exit(0)
 if name=='sysctl':
- if '-n' in a:out('reno cubic bbr' if os.environ.get('BBR') else 'reno cubic')
- sys.exit(1 if os.environ.get('SYSCTL_FAIL') else 0)
+ f=p/'kernel-values'
+ vals=json.loads(f.read_text()) if f.exists() else {
+  'net.core.rmem_max':'212992','net.core.wmem_max':'212992',
+  'net.ipv4.tcp_rmem':'4096 131072 6291456','net.ipv4.tcp_wmem':'4096 16384 4194304',
+  'net.ipv4.tcp_mtu_probing':'0','net.ipv4.tcp_slow_start_after_idle':'1'}
+ if '-n' in a:
+  key=a[-1]
+  if key=='net.ipv4.tcp_available_congestion_control':out('reno cubic bbr' if os.environ.get('BBR') else 'reno cubic')
+  if os.environ.get('MISSING_TUNING') and key=='net.ipv4.tcp_mtu_probing':sys.exit(1)
+  if key not in vals:sys.exit(1)
+  out(vals[key])
+ if os.environ.get('SYSCTL_FAIL'):sys.exit(1)
+ for arg in a[1:]:
+  key,value=arg.split('=',1);vals[key]=value
+ f.write_text(json.dumps(vals));sys.exit(0)
 if name=='modprobe':sys.exit(0)
 if name=='getent':out('127.0.0.1')
 if name in ('ss','sleep','apparmor_parser','flock'):sys.exit(0)
@@ -17,6 +30,11 @@ if name=='docker':
  if a[:1]==['exec'] and '/proc/sys/net/ipv4/tcp_congestion_control' in a:
   if os.environ.get('BAD_BACKEND') and a[1]!='vps-proxy-caddy':out('cubic')
   out('cubic' if a[1]=='vps-proxy-caddy' and os.environ.get('GATEWAY_CUBIC') and not (p/'restarted').exists() else 'bbr')
+ if a[:1]==['exec'] and a[-1].startswith('/proc/sys/'):
+  vals=json.loads((p/'kernel-values').read_text())
+  key=a[-1].removeprefix('/proc/sys/').replace('/','.')
+  if os.environ.get('OLD_TUNING') and a[1]=='vps-proxy-caddy' and key=='net.ipv4.tcp_mtu_probing':out('0')
+  out(vals.get(key,''))
  if a[:2]==['image','inspect']:out('sha256:fixture')
  if a[:2]==['network','inspect']:
   if '-f' in a:out('gateway')
@@ -58,6 +76,9 @@ class Install(unittest.TestCase):
   self.tmp=tempfile.TemporaryDirectory();self.p=pathlib.Path(self.tmp.name);(self.p/'bin').mkdir()
   script=(ROOT/'install.sh').read_text().replace('state=/opt/vps-proxy','state='+str(self.p/'state'))
   script=script.replace('/etc/sysctl.d',str(self.p/'sysctl.d'))
+  script=script.replace('/etc/modules-load.d',str(self.p/'modules-load.d'))
+  script=script.replace('/proc/meminfo',str(self.p/'meminfo'))
+  (self.p/'meminfo').write_text('MemTotal: 2097152 kB\n')
   script=script.replace('[[ $OSTYPE == linux* && $EUID == 0 ]]', '[[ 1 == 1 ]]').replace('SECONDS + 180','SECONDS + 0').replace('SECONDS + 30','SECONDS + 0')
   self.script=self.p/'install.sh';self.script.write_text(script)
   for name in ['docker','curl','getent','ss','sleep','apparmor_parser','flock','sysctl','modprobe']:
@@ -125,6 +146,35 @@ class Install(unittest.TestCase):
   self.assertIn('Caddy 均为 bbr',r.stderr)
   self.assertIn('tcp_congestion_control = bbr',(self.p/'sysctl.d/99-vps-proxy-bbr.conf').read_text())
   for call in [c for c in self.calls() if c[:1]==['run']]:self.assertIn('net.ipv4.tcp_congestion_control=bbr',call)
+  self.assertEqual((self.p/'modules-load.d/vps-proxy-bbr.conf').read_text(),'tcp_bbr\n')
+ def test_network_tuning_applies_to_all_services(self):
+  for image,env,extra in [
+   ('ghcr.io/yjscms/missav-proxy:v1.0.1',{},()),
+   ('ghcr.io/yjscms/worker7m:v1.0.0',{'WORKER':'1'},()),
+   ('caddy:2-alpine',{'LIBRARY':'1'},('--service','library','--upstream','https://origin.example.com','--verify-path','/v/a/index.m3u8'))]:
+   r=self.run_install(image=image,env=env,extra=extra);self.assertEqual(r.returncode,0,r.stderr)
+   backend=[c for c in self.calls() if c[:1]==['run'] and c[c.index('--name')+1]!='vps-proxy-caddy'][-1]
+   self.assertIn('net.ipv4.tcp_rmem=4096 131072 33554432',backend)
+   self.assertIn('net.ipv4.tcp_mtu_probing=1',backend)
+   self.assertIn('net.ipv4.tcp_slow_start_after_idle=0',backend)
+   self.assertFalse(any('net.core.rmem_max=' in arg for arg in backend))
+  gateway=next(c for c in self.calls() if c[:1]==['run'] and c[c.index('--name')+1]=='vps-proxy-caddy')
+  self.assertIn('net.ipv4.tcp_wmem=4096 16384 33554432',gateway)
+  self.assertIn('net.core.rmem_max = 33554432',(self.p/'sysctl.d/99-vps-proxy-network.conf').read_text())
+ def test_network_tuning_small_ram_preserves_existing_and_missing(self):
+  (self.p/'meminfo').write_text('MemTotal: 300000 kB\n')
+  vals={'net.core.rmem_max':'67108864','net.core.wmem_max':'212992','net.ipv4.tcp_rmem':'4096 131072 67108864','net.ipv4.tcp_wmem':'4096 16384 4194304','net.ipv4.tcp_mtu_probing':'0','net.ipv4.tcp_slow_start_after_idle':'1'}
+  (self.p/'kernel-values').write_text(json.dumps(vals))
+  r=self.run_install(env={'MISSING_TUNING':'1'});self.assertEqual(r.returncode,0,r.stderr)
+  cfg=(self.p/'sysctl.d/99-vps-proxy-network.conf').read_text()
+  self.assertIn('net.core.rmem_max = 67108864',cfg);self.assertIn('net.core.wmem_max = 8388608',cfg)
+  self.assertIn('net.ipv4.tcp_rmem = 4096 131072 67108864',cfg);self.assertNotIn('tcp_mtu_probing',cfg)
+ def test_network_tuning_opt_out_and_gateway_mismatch(self):
+  r=self.run_install(extra=['--no-network-tuning']);self.assertEqual(r.returncode,0,r.stderr)
+  self.assertFalse((self.p/'sysctl.d/99-vps-proxy-network.conf').exists())
+  r=self.run_install(env={'OLD_TUNING':'1'});self.assertEqual(r.returncode,0,r.stderr)
+  self.assertIn('vps-proxy-caddy net.ipv4.tcp_mtu_probing 实际值：0',r.stderr)
+  self.assertFalse((self.p/'restarted').exists())
  def test_bbr_existing_gateway_not_implicitly_restarted(self):
   self.assertEqual(self.run_install().returncode,0)
   r=self.run_install(env={'BBR':'1','GATEWAY_CUBIC':'1'});self.assertEqual(r.returncode,0,r.stderr)
