@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-release=shared-vps-preview.3
+release=shared-vps-preview.4
 asset=shared-vps-preview-linux-amd64.tar.gz
 url=https://github.com/yjscms/One-components/releases/download/$release
 image=shared-vps-preview:$release

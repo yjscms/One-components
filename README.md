@@ -109,7 +109,7 @@ CADDY_BIN=/path/to/caddy python3 -m unittest discover -s test -v
 在测试 VPS 上准备两个指向 VPS 的域名和已有的 17C HTTPS 回源。直连域名使用灰云，CF 域名使用橙云和 Flexible SSL。宿主机需为 Linux amd64，且 80/443 可用。Debian 或 Ubuntu 新机没有 Docker 时，脚本用 Docker 官方安装器安装 Engine 和 Compose。已安装的 Docker 会直接复用，缺 Compose 插件时提示补装。
 
 ```bash
-curl -fsSLo install-shared-vps.sh https://github.com/yjscms/One-components/releases/download/shared-vps-preview.3/install-shared-vps.sh
+curl -fsSLo install-shared-vps.sh https://github.com/yjscms/One-components/releases/download/shared-vps-preview.4/install-shared-vps.sh
 sudo bash install-shared-vps.sh -zl direct.example.com -cf cf.example.com --upstream https://origin.example.com
 ```
 
