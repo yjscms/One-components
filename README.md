@@ -109,10 +109,14 @@ CADDY_BIN=/path/to/caddy python3 -m unittest discover -s test -v
 在测试 VPS 上准备两个指向 VPS 的域名和已有的 17C HTTPS 回源。直连域名使用灰云，CF 域名使用橙云和 Flexible SSL。宿主机需为 Linux amd64，且 80/443 可用。Debian 或 Ubuntu 新机没有 Docker 时，脚本用 Docker 官方安装器安装 Engine 和 Compose。已安装的 Docker 会直接复用，缺 Compose 插件时提示补装。
 
 ```bash
-curl -fsSLo install-shared-vps.sh https://github.com/yjscms/One-components/releases/download/shared-vps-preview.4/install-shared-vps.sh
+curl -fsSLo install-shared-vps.sh https://github.com/yjscms/One-components/releases/download/shared-vps-preview.5/install-shared-vps.sh
 sudo bash install-shared-vps.sh -zl direct.example.com -cf cf.example.com --upstream https://origin.example.com
 ```
 
 脚本下载并校验编译好的 Docker 镜像，启动一个容器，并按后台栏目输出线路地址。两个入口都提供 Missav `/miss/`、Supjav `/su/`、7m `/7m/` 和 17C `/17c/v/`。17C 回源继续使用原签名路径，Docker 无需签名密钥。仍可按原顺序用三个位置参数安装。验收时在两个域名上均检查起播和拖动。
 
 此预览单独使用 Compose 项目 `one-components-shared-vps` 和 Caddy 持久卷。原分域名部署仍使用 `install.sh`。
+
+共享安装器以 root 运行且连接本机 Docker 时，会探测加载 BBR，并按内存给 TCP 缓冲设置 8、16 或 32 MiB 的目标上限。已有更大上限与最小、默认值会保留。可用的参数写入宿主机并持久化。容器只接收通过预检的命名空间参数，启动后逐项回读。内核缺 BBR 时保留原拥塞算法，其他可用参数继续应用。
+
+可在命令末尾追加 `--no-network-tuning`，跳过本次 BBR 和 TCP 调优。已写入宿主机的参数和持久化文件需要另行恢复。
