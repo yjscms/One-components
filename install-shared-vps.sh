@@ -1,22 +1,42 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-release=shared-vps-preview.2
+release=shared-vps-preview.3
 asset=shared-vps-preview-linux-amd64.tar.gz
 url=https://github.com/yjscms/One-components/releases/download/$release
 image=shared-vps-preview:$release
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
-if [[ ${1:-} == --help ]]; then
-    printf '%s\n' '用法：sudo bash install-shared-vps.sh 直连域名 CF域名 17C回源HTTPS地址'
+if [[ ${1:-} == --help || ${1:-} == -h ]]; then
+    printf '%s\n' '用法：sudo bash install-shared-vps.sh -zl 直连域名 -cf CF域名 --upstream 17C回源HTTPS地址' \
+        '也可用三个位置参数：直连域名 CF域名 17C回源HTTPS地址'
     exit 0
 fi
-[[ $# == 3 ]] || fail '请提供直连域名、CF 域名和现有 17C HTTPS 回源。'
-direct=${1,,}
-cf=${2,,}
-origin=${3%/}
+direct= cf= origin=
+if [[ ${1:-} == -* ]]; then
+    while (( $# )); do
+        flag=$1
+        case $flag in
+            -zl|--direct) field=direct ;;
+            -cf|--cf) field=cf ;;
+            --upstream) field=origin ;;
+            *) fail "未知参数：$flag" ;;
+        esac
+        [[ ${2:-} && $2 != -* ]] || fail "$flag 缺少地址。"
+        [[ -z ${!field} ]] || fail "$flag 重复填写。"
+        printf -v "$field" '%s' "$2"
+        shift 2
+    done
+else
+    [[ $# == 3 ]] || fail '请提供直连域名、CF 域名和现有 17C HTTPS 回源。'
+    direct=$1 cf=$2 origin=$3
+fi
+[[ $direct && $cf && $origin ]] || fail '请同时提供 -zl、-cf 和 --upstream。'
+direct=${direct,,}
+cf=${cf,,}
 origin=${origin,,}
+origin=${origin%/}
 label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
 domain() {
     [[ ${#1} -le 253 && $1 =~ ^($label\.)+$label$ && ${1##*.} =~ [a-z] ]]
@@ -88,6 +108,9 @@ volumes:
   caddy-data:
   caddy-config:
 YAML
-printf '%s\n' "https://$direct/miss" "https://$cf/miss" \
-    "https://$direct/su/" "https://$cf/su/" "https://$direct/7m/" "https://$cf/7m/" \
-    "https://$direct/17c" "https://$cf/17c"
+printf '\n%s\n' '后台节点页按栏目填写以下地址'
+printf 'Missav 线路：%s  %s\n' "https://$direct/miss" "https://$cf/miss"
+printf 'Missav 核心节点：%s\n' "https://$direct/miss"
+printf '7mmtv 解析节点：%s  %s\n' "https://$direct/7m/" "https://$cf/7m/"
+printf 'Supjav 解析节点：%s  %s\n' "https://$direct/su/" "https://$cf/su/"
+printf '17C 本地库：%s  %s\n' "https://$direct/17c" "https://$cf/17c"

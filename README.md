@@ -109,10 +109,10 @@ CADDY_BIN=/path/to/caddy python3 -m unittest discover -s test -v
 在测试 VPS 上准备两个指向 VPS 的域名和已有的 17C HTTPS 回源。直连域名使用灰云，CF 域名使用橙云和 Flexible SSL。宿主机需为 Linux amd64，且 80/443 可用。Debian 或 Ubuntu 新机没有 Docker 时，脚本用 Docker 官方安装器安装 Engine 和 Compose。已安装的 Docker 会直接复用，缺 Compose 插件时提示补装。
 
 ```bash
-curl -fsSLo install-shared-vps.sh https://github.com/yjscms/One-components/releases/download/shared-vps-preview.2/install-shared-vps.sh
-sudo bash install-shared-vps.sh direct.example.com cf.example.com https://origin.example.com
+curl -fsSLo install-shared-vps.sh https://github.com/yjscms/One-components/releases/download/shared-vps-preview.3/install-shared-vps.sh
+sudo bash install-shared-vps.sh -zl direct.example.com -cf cf.example.com --upstream https://origin.example.com
 ```
 
-脚本下载并校验编译好的 Docker 镜像，启动一个容器。两个入口都提供 Missav `/miss/`、Supjav `/su/`、7m `/7m/` 和 17C `/17c/v/`。17C 回源继续使用原签名路径，Docker 无需签名密钥。验收时在两个域名上均检查起播和拖动。
+脚本下载并校验编译好的 Docker 镜像，启动一个容器，并按后台栏目输出线路地址。两个入口都提供 Missav `/miss/`、Supjav `/su/`、7m `/7m/` 和 17C `/17c/v/`。17C 回源继续使用原签名路径，Docker 无需签名密钥。仍可按原顺序用三个位置参数安装。验收时在两个域名上均检查起播和拖动。
 
 此预览单独使用 Compose 项目 `one-components-shared-vps` 和 Caddy 持久卷。原分域名部署仍使用 `install.sh`。
