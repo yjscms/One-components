@@ -30,3 +30,8 @@
 - 修改：支持时持久加载 tcp_bbr；按 MemTotal 选择 8/16/32 MiB 缓冲上限，保留已有较大上限和初始值；MTU 探测、空闲恢复，分别写入宿主机及新容器并核对；已有入口默认不重启。
 - 测试：Bash 语法通过，20 项隔离编排测试通过、1 项原有 Caddy 集成测试因未配置 CADDY_BIN 跳过。本机 Docker Alpine 临时容器确认四个 TCP sysctl 真实可写可读，LinuxKit 此次未提供 BBR。
 - 待验收：Debian/Ubuntu 真实 VPS 的新装、重启后参数、物理网卡实际队列及同线路性能对照。未发布新版标签，未改线上 VPS。
+
+## 2026-12-05 / 共享域名 Docker 安装入口
+
+- 公开安装脚本与编译好的预览 Docker 镜像在 One-components，业务源码继续保存在私有仓库。
+- 共享容器覆盖 Missav、7m/Supjav 和 17C。原分域名安装器继续沿用已有接口。

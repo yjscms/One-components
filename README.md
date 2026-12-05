@@ -103,3 +103,16 @@ CADDY_BIN=/path/to/caddy python3 -m unittest discover -s test -v
 - 不修改现有物理网卡的队列、不额外申请监听端口、不改写用户其他 sysctl 文件。若内核不支持某个宿主机参数或拒绝写入，跳过并报告。宿主机调优独立于业务路由回滚；`--no-network-tuning` 跳过新增 TCP 参数，保留原有 BBR 行为，但不会撤销先前保存的设置。
 
 这些入口由 Caddy 和 Go 服务进行 HTTP 转发，下载站的 Nginx `sendfile` 用于直接读取本地文件，不能直接移植到这些反代。保持既有 Range/206 透传、连接复用与限量日志。测速应对照同一线路的单流和多流、连接重传与应用实际吞吐。
+
+## 共享域名 · 单容器预览
+
+在测试 VPS 上准备 Docker Compose v2、两个指向 VPS 的域名和已有的 17C HTTPS 回源。直连域名使用灰云，CF 域名使用橙云和 Flexible SSL。宿主机需为 Linux amd64，且 80/443 可用。
+
+```bash
+curl -fsSLo install-shared-vps.sh https://github.com/yjscms/One-components/releases/download/shared-vps-preview.1/install-shared-vps.sh
+bash install-shared-vps.sh direct.example.com cf.example.com https://origin.example.com
+```
+
+脚本下载并校验编译好的 Docker 镜像，启动一个容器。两个入口都提供 Missav `/miss/`、Supjav `/su/`、7m `/7m/` 和 17C `/17c/v/`。17C 回源继续使用原签名路径，Docker 无需签名密钥。验收时在两个域名上均检查起播和拖动。
+
+此预览单独使用 Compose 项目 `one-components-shared-vps` 和 Caddy 持久卷。原分域名部署仍使用 `install.sh`。
