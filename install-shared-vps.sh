@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-release=shared-vps-preview.1
+release=shared-vps-preview.2
 asset=shared-vps-preview-linux-amd64.tar.gz
 url=https://github.com/yjscms/One-components/releases/download/$release
 image=shared-vps-preview:$release
@@ -9,7 +9,7 @@ image=shared-vps-preview:$release
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
 if [[ ${1:-} == --help ]]; then
-    printf '%s\n' '用法：bash install-shared-vps.sh 直连域名 CF域名 17C回源HTTPS地址'
+    printf '%s\n' '用法：sudo bash install-shared-vps.sh 直连域名 CF域名 17C回源HTTPS地址'
     exit 0
 fi
 [[ $# == 3 ]] || fail '请提供直连域名、CF 域名和现有 17C HTTPS 回源。'
@@ -27,11 +27,31 @@ domain "$direct" && domain "$cf" && [[ $direct != "$cf" ]] ||
     [[ ${origin#https://} != "$direct" && ${origin#https://} != "$cf" ]] ||
     fail '回源必须是独立的 HTTPS 域名，不含路径、端口、账号或参数。'
 
-docker compose version >/dev/null || fail '请先安装 Docker Compose v2。'
-[[ $(docker info --format '{{.OSType}}/{{.Architecture}}') == linux/x86_64 ]] ||
-    fail '本预览镜像支持 Linux amd64。'
+[[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || fail '本预览镜像支持 Linux amd64。'
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+
+if ! command -v docker >/dev/null; then
+    [[ $EUID == 0 ]] || fail '当前未安装 Docker，请用 sudo bash install-shared-vps.sh 加原参数重试。'
+    [[ -r /etc/os-release ]] || fail '无法识别系统，请先安装 Docker Engine 和 Docker Compose。'
+    . /etc/os-release
+    case ${ID:-} in
+        debian|ubuntu) ;;
+        *) fail '仅支持在 Debian 或 Ubuntu 上自动安装 Docker。' ;;
+    esac
+    printf '%s\n' '未找到 Docker，正在使用 Docker 官方安装脚本安装 Engine 和 Compose。'
+    curl -fsSL --proto '=https' https://get.docker.com -o "$work/get-docker.sh"
+    sh "$work/get-docker.sh" || fail 'Docker 安装失败，请检查上方 apt 错误后重试。'
+fi
+
+docker compose version >/dev/null 2>&1 || fail '未找到 Docker Compose 插件，请为当前 Docker 安装 docker-compose-plugin 或 docker-compose-v2 后重试。'
+platform=$(docker info --format '{{.OSType}}/{{.Architecture}}') ||
+    fail '无法连接 Docker daemon，请确认 Docker 服务已启动，并使用 sudo 或有 Docker 权限的账号运行。'
+case $platform in
+    linux/x86_64|linux/amd64) ;;
+    *) fail 'Docker daemon 必须使用 Linux amd64。' ;;
+esac
+
 curl -fsSL --proto '=https' "$url/$asset" -o "$work/$asset"
 curl -fsSL --proto '=https' "$url/$asset.sha256" -o "$work/$asset.sha256"
 read -r digest _ < "$work/$asset.sha256"
