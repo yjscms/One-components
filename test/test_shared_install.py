@@ -14,7 +14,7 @@ name = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
 if name == 'curl':
     url, path = args[3], pathlib.Path(args[5])
-    assert '/shared-vps-preview.5/' in url
+    assert '/shared-vps-preview.6/' in url
     data = b'test image'
     path.write_bytes((hashlib.sha256(data).hexdigest()+'  image\n').encode() if url.endswith('.sha256') else data)
 elif name == 'modprobe':
