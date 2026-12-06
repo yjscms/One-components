@@ -23,7 +23,7 @@ worker7m 默认本机解析，不填写远程计算核心。标准输出只有�
 --verify-path 和 --verify-body 一起使用，增加真实业务请求验收。
 默认自动配置支持的 BBR；--restart-gateway-for-bbr 允许重启已有共享入口使 BBR 生效。
 默认按内存设置 TCP 缓冲上限、MTU 探测和空闲恢复；--no-network-tuning 仅保留原 BBR 行为。
-library 使用 caddy:2-alpine；必须提供 /v/.../index.m3u8 验收路径，默认回源 80stor-cf.23m3u.top。
+library 使用 caddy:2-alpine；必须提供 --upstream 和 /v/.../index.m3u8 验收路径。
 EOF
 }
 
@@ -122,7 +122,7 @@ case $service in
         probe_path=/healthz
         probe_status=200
         probe_body='"service":"library"'
-        upstream=${upstream:-https://80stor-cf.23m3u.top}
+        [[ -n $upstream ]] || die 'library 模式请提供 --upstream https://仓库域名'
         upstream=${upstream%/}
         [[ $image == caddy:2-alpine ]] || die 'library 模式使用 caddy:2-alpine 官方镜像'
         [[ $upstream =~ ^https://($label\.)+$label$ && ${upstream##*.} =~ [a-z] ]] || die '--upstream 必须为 HTTPS 域名，不含路径、端口或参数'

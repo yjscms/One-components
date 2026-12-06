@@ -139,7 +139,7 @@ class Install(unittest.TestCase):
   r=self.run_install(env={'LIBRARY':'1'},image='caddy:2-alpine',extra=extra);self.assertEqual(r.returncode,0,r.stderr)
   self.assertFalse(backends[0].exists());self.assertEqual(len(list((self.p/'state/backends').glob('*.caddy'))),1)
  def test_library_rejects_bad_upstream_and_missing_media(self):
-  for extra in [ ['--service','library'], ['--service','library','--verify-path','/healthz'], ['--service','library','--verify-path','/v/a/index.m3u8','--upstream','https://direct.example.com'], ['--service','library','--verify-path','/v/a/index.m3u8','--upstream','https://cf.example.com'], ['--service','library','--verify-path','/v/a/index.m3u8','--upstream','https://bad.example.com/;id'] ]:
+  for extra in [ ['--service','library'], ['--service','library','--verify-path','/v/a/index.m3u8'], ['--service','library','--verify-path','/healthz','--upstream','https://origin.example.com'], ['--service','library','--verify-path','/v/a/index.m3u8','--upstream','https://direct.example.com'], ['--service','library','--verify-path','/v/a/index.m3u8','--upstream','https://cf.example.com'], ['--service','library','--verify-path','/v/a/index.m3u8','--upstream','https://bad.example.com/;id'] ]:
    r=self.run_install(env={'LIBRARY':'1'},image='caddy:2-alpine',extra=extra);self.assertNotEqual(r.returncode,0);self.assertFalse((self.p/'calls').exists())
  def test_bbr_supported_and_persisted(self):
   r=self.run_install(env={'BBR':'1'});self.assertEqual(r.returncode,0,r.stderr)
